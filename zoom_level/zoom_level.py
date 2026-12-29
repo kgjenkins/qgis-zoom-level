@@ -17,14 +17,14 @@ ZoomLevel
  ***************************************************************************/
 """
 
-from qgis.PyQt.QtCore import Qt, QSettings
+from qgis.PyQt.QtCore import Qt, QSettings, QSignalBlocker
 from qgis.PyQt.QtGui import QIcon
 from qgis.PyQt.QtWidgets import QAction
 from qgis.PyQt.QtWidgets import QLabel
 
 from .zoom_level_dockwidget import ZoomLevelDockWidget
 
-from math import log2, floor
+from math import log2, floor, isfinite
 from . import resources
 
 
@@ -34,7 +34,6 @@ class ZoomLevel:
         # Save reference to the QGIS interface
         self.iface = iface
         self.actions = []
-        self.pluginIsActive = False
         self.dockwidget = None
 
     def add_action(
@@ -112,7 +111,7 @@ class ZoomLevel:
 
 
     def initGui(self):
-        """Add icon button to toolbar."""
+        """Register the action and dock before QGIS restores its window layout."""
         icon_path = ':/plugins/zoom_level/icon.png'
         self.add_action(
             icon_path,
@@ -120,14 +119,15 @@ class ZoomLevel:
             callback = self.run,
             parent = self.iface.mainWindow()
         )
-        if QSettings().value('plugins/zoom_level/pluginIsActive', True, type=bool):
-            self.run()
 
-    def onClosePlugin(self):
-        """Cleanup necessary items here when plugin dockwidget is closed"""
-        self.dockwidget.closingPlugin.disconnect(self.onClosePlugin)
-        self.pluginIsActive = False
-
+        # Even a closed dock needs to be present for Qt to restore its tab group.
+        self.dockwidget = ZoomLevelDockWidget()
+        self.iface.addDockWidget(Qt.DockWidgetArea.LeftDockWidgetArea, self.dockwidget)
+        active = QSettings().value('plugins/zoom_level/pluginIsActive', True, type=bool)
+        self.dockwidget.setVisible(active)
+        self.displayZoomLevel()
+        self.iface.mapCanvas().scaleChanged.connect(self.displayZoomLevel)
+        self.dockwidget.zoomValue.valueChanged.connect(self.updateZoomLevel)
 
     def unload(self):
         """Remove widget"""
@@ -136,29 +136,16 @@ class ZoomLevel:
                 "Zoom Level",
                 action)
             self.iface.removeToolBarIcon(action)
-        QSettings().setValue('plugins/zoom_level/pluginIsActive', self.pluginIsActive)
+        # A tab behind another panel is still open.
+        QSettings().setValue('plugins/zoom_level/pluginIsActive', not self.dockwidget.isHidden())
+        self.iface.mapCanvas().scaleChanged.disconnect(self.displayZoomLevel)
+        self.iface.removeDockWidget(self.dockwidget)
+        self.dockwidget.deleteLater()
 
     def run(self):
-        """Run method that loads and starts the plugin"""
-
-        if not self.pluginIsActive:
-            self.pluginIsActive = True
-            if self.dockwidget == None:
-                self.dockwidget = ZoomLevelDockWidget()
-                self.displayZoomLevel()
-
-            # Display zoom level whenever the map scale changes
-            self.iface.mapCanvas().scaleChanged.connect(self.displayZoomLevel)
-
-            # Update map scale if user changes the zoom value
-            self.dockwidget.zoomValue.valueChanged.connect(self.updateZoomLevel)
-        
-            # connect to provide cleanup on closing of dockwidget
-            self.dockwidget.closingPlugin.connect(self.onClosePlugin)
-
-            # show the dockwidget
-            self.iface.addDockWidget(Qt.DockWidgetArea.LeftDockWidgetArea, self.dockwidget)
-            self.dockwidget.show()
+        """Bring the panel to the front without moving it out of its tab group."""
+        self.dockwidget.show()
+        self.dockwidget.raise_()
 
     def updateZoomLevel(self):
         """Update the map scale based to match zoom level"""
@@ -183,9 +170,13 @@ class ZoomLevel:
 
         z1scale = 591658688
         mapScale = self.iface.mapCanvas().scale()
+        # The canvas may not have a usable scale yet during startup.
+        if not isfinite(mapScale) or mapScale <= 0:
+            return
         zoom = log2(z1scale / mapScale)
-        msg = '{:.2f}'.format(zoom)
-        self.dockwidget.zoomValue.setValue(zoom)
+        # Refreshing the panel, even while hidden, must not zoom the map.
+        with QSignalBlocker(self.dockwidget.zoomValue):
+            self.dockwidget.zoomValue.setValue(zoom)
 
         # estimate which XYZ zoom level would get requested
         msg = str(floor(zoom + 0.586))
@@ -194,4 +185,3 @@ class ZoomLevel:
         # estimate which vector tile zoom level would get requested
         msg = str(floor(zoom - 1))
         self.dockwidget.vectorValue.setText(msg)
-        
