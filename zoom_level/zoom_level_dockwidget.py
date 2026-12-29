@@ -16,13 +16,10 @@
  ***************************************************************************/
 """
 
-from qgis.PyQt.QtCore import pyqtSignal
 from qgis.PyQt.QtWidgets import QWidget, QDockWidget, QGridLayout, QLabel, QDoubleSpinBox
 
 
 class ZoomLevelDockWidget(QDockWidget):
-
-    closingPlugin = pyqtSignal()
 
     def __init__(self, parent=None):
         """Constructor."""
@@ -57,7 +54,3 @@ class ZoomLevelDockWidget(QDockWidget):
         self.dockWidgetContents.layout().addWidget(self.xyzValue, 1, 1)
         self.dockWidgetContents.layout().addWidget(self.vectorLabel, 2, 0)
         self.dockWidgetContents.layout().addWidget(self.vectorValue, 2, 1)
-
-    def closeEvent(self, event):
-        self.closingPlugin.emit()
-        event.accept()
